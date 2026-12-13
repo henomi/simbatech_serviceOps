@@ -12,12 +12,14 @@ import {
   AuthApiError,
   AuthResponse,
   BackendCompany,
+  RegistrationOTPResponse,
   changePassword as changePasswordRequest,
   getCurrentUser,
   login,
   logout,
   refreshSession,
   registerOrganization,
+  verifyRegistration,
 } from '../api/auth';
 
 const CURRENCY_STORAGE_KEY = 'simbatech_currency';
@@ -36,13 +38,15 @@ interface AuthContextValue {
   setActiveBranch: (branch: string) => void;
   formatCurrency: (amountEtb: number) => string;
   signInWithCredentials: (email: string, password: string) => Promise<UserAccount>;
+  refreshAccessToken: () => Promise<string>;
   registerOrganization: (input: {
     companyName: string;
     firstName: string;
     lastName: string;
     email: string;
     password: string;
-  }) => Promise<UserAccount>;
+  }) => Promise<RegistrationOTPResponse>;
+  verifyOrganizationRegistration: (email: string, code: string) => Promise<UserAccount>;
   changePassword: (currentPassword: string, newPassword: string) => Promise<void>;
   signInAsRole: (role: RoleKey) => UserAccount;
   setSessionUser: (user: UserAccount) => void;
@@ -185,14 +189,24 @@ export const AuthProvider: React.FC<{children: React.ReactNode}> = ({children}) 
     return saveAuthResponse(response);
   };
 
+  const refreshAccessToken = async (): Promise<string> => {
+    const response = await refreshSession();
+    await saveAuthResponse(response);
+    return response.tokens.access_token;
+  };
+
   const registerWithBackend = async (input: {
     companyName: string;
     firstName: string;
     lastName: string;
     email: string;
     password: string;
-  }): Promise<UserAccount> => {
-    const response = await registerOrganization(input);
+  }): Promise<RegistrationOTPResponse> => {
+    return registerOrganization(input);
+  };
+
+  const verifyRegistrationWithBackend = async (email: string, code: string): Promise<UserAccount> => {
+    const response = await verifyRegistration(email, code);
     return saveAuthResponse(response);
   };
 
@@ -269,7 +283,9 @@ export const AuthProvider: React.FC<{children: React.ReactNode}> = ({children}) 
         setActiveBranch,
         formatCurrency,
         signInWithCredentials,
+        refreshAccessToken,
         registerOrganization: registerWithBackend,
+        verifyOrganizationRegistration: verifyRegistrationWithBackend,
         changePassword,
         signInAsRole,
         setSessionUser,

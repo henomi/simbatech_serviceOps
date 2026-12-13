@@ -50,6 +50,12 @@ export interface MessageResponse {
   message: string;
 }
 
+export interface RegistrationOTPResponse {
+  message: string;
+  email: string;
+  expires_in: number;
+}
+
 interface ApiErrorEnvelope {
   error?: {
     code?: string;
@@ -117,14 +123,18 @@ export function registerOrganization(input: {
   lastName: string;
   email: string;
   password: string;
-}): Promise<AuthResponse> {
-  return postJson<AuthResponse>('/api/v1/auth/register', {
+}): Promise<RegistrationOTPResponse> {
+  return postJson<RegistrationOTPResponse>('/api/v1/auth/register', {
     company_name: input.companyName,
     first_name: input.firstName,
     last_name: input.lastName,
     email: input.email,
     password: input.password,
   });
+}
+
+export function verifyRegistration(email: string, code: string): Promise<AuthResponse> {
+  return postJson<AuthResponse>('/api/v1/auth/verify-registration', {email, code});
 }
 
 export function refreshSession(): Promise<AuthResponse> {

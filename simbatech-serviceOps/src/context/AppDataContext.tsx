@@ -44,6 +44,7 @@ import {
   SEED_USERS,
   SEED_WORK_ORDERS,
 } from '../data/seedData';
+import {AuthApiError} from '../api/auth';
 import {useAuth} from './AuthContext';
 import {
   BackendTenant,
@@ -408,7 +409,7 @@ function mapAsset(asset: BackendAsset): Asset {
 }
 
 export const AppDataProvider: React.FC<{children: React.ReactNode}> = ({children}) => {
-  const {currentUser, accessToken, currentCompany} = useAuth();
+  const {currentUser, accessToken, currentCompany, refreshAccessToken} = useAuth();
 
   const [organizations, setOrganizations] = useState<OrganizationTenant[]>(SEED_ORGANIZATIONS);
   const [users, setUsers] = useState<UserAccount[]>(SEED_USERS);
@@ -1421,7 +1422,7 @@ export const AppDataProvider: React.FC<{children: React.ReactNode}> = ({children
   const inviteUser: AppDataContextValue['inviteUser'] = async (input) => {
     if (!accessToken) throw new Error('A backend-authenticated session is required.');
     const parts = input.fullName.trim().split(/\s+/);
-    const created = await createUser(accessToken, {
+    const newUser = {
       company_id: currentCompany?.id,
       first_name: parts[0] ?? '',
       last_name: parts.slice(1).join(' ') || parts[0] || '',
@@ -1429,7 +1430,16 @@ export const AppDataProvider: React.FC<{children: React.ReactNode}> = ({children
       password: `Invite-${crypto.randomUUID()}`,
       role: mapFrontendRole(input.role),
       is_active: false,
-    });
+    };
+    let created;
+    try {
+      created = await createUser(accessToken, newUser);
+    } catch (error) {
+      if (!(error instanceof AuthApiError) || error.status !== 401) {
+        throw error;
+      }
+      created = await createUser(await refreshAccessToken(), newUser);
+    }
     const user = mapBackendUser(created);
     setUsers((prev) => [user, ...prev]);
     recordAuditEvent('INVITE_USER', 'UserAccount', user.id, '—', `${input.email} (${input.role})`);

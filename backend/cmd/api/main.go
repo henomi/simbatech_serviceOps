@@ -93,14 +93,22 @@ func main() {
 		logger.Warn("DATABASE_URL not set; using in-memory repository (non-persistent, development only)")
 	}
 
+	var mailer service.PasswordResetNotifier
+	if cfg.MailerDriver == "smtp" {
+		mailer = service.NewSMTPMailer(cfg.SMTPHost, cfg.SMTPPort, cfg.SMTPUsername, cfg.SMTPPassword, cfg.SMTPFrom)
+	} else {
+		mailer = service.LogResetNotifier{Logger: logger}
+	}
 	authSvc := service.NewAuthService(
 		authRepo,
-		service.LogResetNotifier{Logger: logger},
+		mailer,
 		service.AuthConfig{
-			JWTSecret:       cfg.JWTSecret,
-			AccessTokenTTL:  cfg.AccessTokenTTL,
-			RefreshTokenTTL: cfg.RefreshTokenTTL,
-			ResetTokenTTL:   cfg.ResetTokenTTL,
+			JWTSecret:                  cfg.JWTSecret,
+			AccessTokenTTL:             cfg.AccessTokenTTL,
+			RefreshTokenTTL:            cfg.RefreshTokenTTL,
+			ResetTokenTTL:              cfg.ResetTokenTTL,
+			RegistrationOTPTTL:         cfg.RegistrationOTPTTL,
+			RegistrationOTPMaxAttempts: cfg.RegistrationOTPMaxAttempts,
 		},
 	)
 

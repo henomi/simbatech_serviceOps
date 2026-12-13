@@ -109,23 +109,20 @@ func setupTenantTestServer(t *testing.T) (http.Handler, string) {
 		t.Fatalf("super admin login failed (%d): %s", loginRec.Code, loginRec.Body.String())
 	}
 	loginRes := decodeBody[domain.AuthResponse](t, loginRec)
-	return router, loginRes.Tokens.AccessToken
+	return &testRouter{handler: router, notifier: notifier}, loginRes.Tokens.AccessToken
 }
 
 func TestTenantLifecycleAndPermissions(t *testing.T) {
 	router, superToken := setupTenantTestServer(t)
 
 	// Register a regular tenant org + admin via /auth/register
-	regRec := doJSON(t, router, http.MethodPost, "/api/v1/auth/register", domain.RegisterRequest{
+	regRec := registerTestOrganization(t, router, domain.RegisterRequest{
 		CompanyName: "Abyssinia Power PLC",
 		FirstName:   "Abebe",
 		LastName:    "Tadesse",
 		Email:       "abebe@abyssinia.et",
 		Password:    "OwnerPass123!",
-	}, "")
-	if regRec.Code != http.StatusCreated {
-		t.Fatalf("expected 201 on register, got %d: %s", regRec.Code, regRec.Body.String())
-	}
+	})
 	regRes := decodeBody[domain.AuthResponse](t, regRec)
 	tenantAdminToken := regRes.Tokens.AccessToken
 	registeredTenantID := regRes.Company.ID

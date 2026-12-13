@@ -78,6 +78,10 @@ func writeServiceError(w http.ResponseWriter, logger *slog.Logger, err error) {
 		writeError(w, http.StatusUnauthorized, "invalid_refresh_token", "invalid or expired refresh token", nil)
 	case errors.Is(err, domain.ErrInvalidResetToken):
 		writeError(w, http.StatusBadRequest, "invalid_reset_token", "invalid or expired password reset token", nil)
+	case errors.Is(err, domain.ErrInvalidRegistrationOTP):
+		writeError(w, http.StatusBadRequest, "invalid_registration_code", "invalid or expired registration verification code", nil)
+	case errors.Is(err, domain.ErrRegistrationOTPRateLimited):
+		writeError(w, http.StatusTooManyRequests, "registration_code_rate_limited", "a verification code was recently sent; please wait before requesting another", nil)
 	case errors.Is(err, domain.ErrInvalidCurrentPass):
 		writeError(w, http.StatusUnauthorized, "invalid_current_password", "current password is incorrect", nil)
 	case errors.Is(err, domain.ErrSamePassword):

@@ -2,6 +2,8 @@ package postgres
 
 import (
 	"context"
+	"crypto/subtle"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -28,7 +30,16 @@ func (r *AuthPostgresRepository) RegisterCompanyAndAdmin(ctx context.Context, co
 		return fmt.Errorf("begin register tx: %w", err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
+	if err := insertCompanyAndAdmin(ctx, tx, company, admin); err != nil {
+		return err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("commit register tx: %w", err)
+	}
+	return nil
+}
 
+func insertCompanyAndAdmin(ctx context.Context, tx pgx.Tx, company domain.Company, admin domain.User) error {
 	branches := company.Branches
 	if branches == nil {
 		branches = []string{}
@@ -88,9 +99,137 @@ func (r *AuthPostgresRepository) RegisterCompanyAndAdmin(ctx context.Context, co
 	); err != nil {
 		return mapUniqueViolation(err)
 	}
+	return nil
+}
 
+func (r *AuthPostgresRepository) CreatePendingRegistration(
+	ctx context.Context,
+	pending domain.PendingRegistration,
+	now time.Time,
+) error {
+	companyData, err := json.Marshal(pending.Company)
+	if err != nil {
+		return fmt.Errorf("encode pending registration company: %w", err)
+	}
+	userData, err := json.Marshal(pending.User)
+	if err != nil {
+		return fmt.Errorf("encode pending registration user: %w", err)
+	}
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("begin pending registration tx: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	var exists bool
+	if err := tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM users WHERE email=$1)", pending.Email).Scan(&exists); err != nil {
+		return fmt.Errorf("check registered email: %w", err)
+	}
+	if exists {
+		return domain.ErrEmailAlreadyExists
+	}
+	if err := tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM companies WHERE slug=$1)", pending.Company.Slug).Scan(&exists); err != nil {
+		return fmt.Errorf("check registered company slug: %w", err)
+	}
+	if exists {
+		return domain.ErrCompanySlugExists
+	}
+
+	tag, err := tx.Exec(ctx, `
+		INSERT INTO pending_registrations (email, company_data, user_data, code_hash, expires_at, attempts, created_at)
+		VALUES ($1,$2,$3,$4,$5,0,$6)
+		ON CONFLICT (email) DO UPDATE SET
+			company_data=EXCLUDED.company_data, user_data=EXCLUDED.user_data,
+			code_hash=EXCLUDED.code_hash, expires_at=EXCLUDED.expires_at,
+			attempts=0, created_at=EXCLUDED.created_at
+		WHERE pending_registrations.created_at <= $6 - INTERVAL '1 minute'`,
+		pending.Email, companyData, userData, pending.CodeHash, pending.ExpiresAt, now)
+	if err != nil {
+		return mapUniqueViolation(err)
+	}
+	if tag.RowsAffected() == 0 {
+		return domain.ErrRegistrationOTPRateLimited
+	}
 	if err := tx.Commit(ctx); err != nil {
-		return fmt.Errorf("commit register tx: %w", err)
+		return fmt.Errorf("commit pending registration: %w", err)
+	}
+	return nil
+}
+
+func (r *AuthPostgresRepository) CompletePendingRegistration(
+	ctx context.Context,
+	email, codeHash string,
+	now time.Time,
+	maxAttempts int,
+) (domain.Company, domain.User, error) {
+	tx, err := r.pool.Begin(ctx)
+	if err != nil {
+		return domain.Company{}, domain.User{}, fmt.Errorf("begin registration verification tx: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	var companyData, userData []byte
+	var storedHash string
+	var expiresAt time.Time
+	var attempts int
+	err = tx.QueryRow(ctx, `
+		SELECT company_data, user_data, code_hash, expires_at, attempts
+		FROM pending_registrations WHERE email=$1 FOR UPDATE`, email,
+	).Scan(&companyData, &userData, &storedHash, &expiresAt, &attempts)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return domain.Company{}, domain.User{}, domain.ErrInvalidRegistrationOTP
+	}
+	if err != nil {
+		return domain.Company{}, domain.User{}, fmt.Errorf("load pending registration: %w", err)
+	}
+	if !expiresAt.After(now) {
+		if _, err := tx.Exec(ctx, "DELETE FROM pending_registrations WHERE email=$1", email); err != nil {
+			return domain.Company{}, domain.User{}, fmt.Errorf("delete expired registration: %w", err)
+		}
+		if err := tx.Commit(ctx); err != nil {
+			return domain.Company{}, domain.User{}, fmt.Errorf("commit expired registration removal: %w", err)
+		}
+		return domain.Company{}, domain.User{}, domain.ErrInvalidRegistrationOTP
+	}
+	if subtle.ConstantTimeCompare([]byte(storedHash), []byte(codeHash)) != 1 {
+		attempts++
+		if attempts >= maxAttempts {
+			_, err = tx.Exec(ctx, "DELETE FROM pending_registrations WHERE email=$1", email)
+		} else {
+			_, err = tx.Exec(ctx, "UPDATE pending_registrations SET attempts=$2 WHERE email=$1", email, attempts)
+		}
+		if err != nil {
+			return domain.Company{}, domain.User{}, fmt.Errorf("record registration verification attempt: %w", err)
+		}
+		if err := tx.Commit(ctx); err != nil {
+			return domain.Company{}, domain.User{}, fmt.Errorf("commit registration verification attempt: %w", err)
+		}
+		return domain.Company{}, domain.User{}, domain.ErrInvalidRegistrationOTP
+	}
+
+	var company domain.Company
+	var user domain.User
+	if err := json.Unmarshal(companyData, &company); err != nil {
+		return domain.Company{}, domain.User{}, fmt.Errorf("decode pending company: %w", err)
+	}
+	if err := json.Unmarshal(userData, &user); err != nil {
+		return domain.Company{}, domain.User{}, fmt.Errorf("decode pending user: %w", err)
+	}
+	if err := insertCompanyAndAdmin(ctx, tx, company, user); err != nil {
+		return domain.Company{}, domain.User{}, err
+	}
+	if _, err := tx.Exec(ctx, "DELETE FROM pending_registrations WHERE email=$1", email); err != nil {
+		return domain.Company{}, domain.User{}, fmt.Errorf("consume pending registration: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return domain.Company{}, domain.User{}, fmt.Errorf("commit verified registration: %w", err)
+	}
+	return company, user, nil
+}
+
+func (r *AuthPostgresRepository) DeletePendingRegistration(ctx context.Context, email string) error {
+	if _, err := r.pool.Exec(ctx, "DELETE FROM pending_registrations WHERE email=$1", email); err != nil {
+		return fmt.Errorf("delete pending registration: %w", err)
 	}
 	return nil
 }

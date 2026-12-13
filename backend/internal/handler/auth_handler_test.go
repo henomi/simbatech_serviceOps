@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -24,13 +25,33 @@ type capturedReset struct {
 	Token string
 }
 
+type capturedRegistrationCode struct {
+	Email string
+	Code  string
+}
+
 type testNotifier struct {
-	sent []capturedReset
+	sent              []capturedReset
+	registrationCodes []capturedRegistrationCode
+}
+
+func (n *testNotifier) SendRegistrationOTP(_ context.Context, email, code string, _ time.Time) error {
+	n.registrationCodes = append(n.registrationCodes, capturedRegistrationCode{Email: email, Code: code})
+	return nil
 }
 
 func (n *testNotifier) SendPasswordReset(_ context.Context, user domain.User, rawToken string, _ time.Time) error {
 	n.sent = append(n.sent, capturedReset{Email: user.Email, Token: rawToken})
 	return nil
+}
+
+type testRouter struct {
+	handler  http.Handler
+	notifier *testNotifier
+}
+
+func (r *testRouter) ServeHTTP(w http.ResponseWriter, req *http.Request) {
+	r.handler.ServeHTTP(w, req)
 }
 
 func setupTestServer() (http.Handler, *testNotifier) {
@@ -70,7 +91,36 @@ func setupTestServer() (http.Handler, *testNotifier) {
 	workOrderHandler := handler.NewWorkOrderHandler(workOrderSvc, logger)
 	healthHandler := handler.NewHealthHandler(nil)
 	router := server.NewRouter(authSvc, authHandler, tenantHandler, userHandler, customerHandler, locationHandler, assetHandler, serviceRequestHandler, workOrderHandler, nil, nil, nil, healthHandler, []string{"http://localhost:5173"}, logger)
-	return router, notifier
+	return &testRouter{handler: router, notifier: notifier}, notifier
+}
+
+func registerTestOrganization(t *testing.T, router http.Handler, req domain.RegisterRequest) *httptest.ResponseRecorder {
+	t.Helper()
+	started := doJSON(t, router, http.MethodPost, "/api/v1/auth/register", req, "")
+	if started.Code != http.StatusAccepted {
+		t.Fatalf("register organization returned %d: %s", started.Code, started.Body.String())
+	}
+	testServer, ok := router.(*testRouter)
+	if !ok {
+		t.Fatal("test router does not expose the registration notifier")
+	}
+	email := strings.ToLower(strings.TrimSpace(req.Email))
+	var code string
+	for i := len(testServer.notifier.registrationCodes) - 1; i >= 0; i-- {
+		if testServer.notifier.registrationCodes[i].Email == email {
+			code = testServer.notifier.registrationCodes[i].Code
+			break
+		}
+	}
+	if code == "" {
+		t.Fatalf("registration code was not delivered to test notifier for %s", email)
+	}
+	verified := doJSON(t, router, http.MethodPost, "/api/v1/auth/verify-registration",
+		domain.VerifyRegistrationRequest{Email: email, Code: code}, "")
+	if verified.Code != http.StatusOK {
+		t.Fatalf("verify registration returned %d: %s", verified.Code, verified.Body.String())
+	}
+	return verified
 }
 
 func doJSON(t *testing.T, h http.Handler, method, path string, body any, bearer string, cookies ...*http.Cookie) *httptest.ResponseRecorder {
@@ -107,18 +157,40 @@ func decodeBody[T any](t *testing.T, rec *httptest.ResponseRecorder) T {
 }
 
 func TestRegisterLoginMeRefreshLogoutFlow(t *testing.T) {
-	router, _ := setupTestServer()
+	router, notifier := setupTestServer()
 
 	// 1. Register company and first admin
-	regRec := doJSON(t, router, http.MethodPost, "/api/v1/auth/register", domain.RegisterRequest{
+	registerReq := domain.RegisterRequest{
 		CompanyName: "Simba Tech",
 		FirstName:   "Abebe",
 		LastName:    "Kebede",
 		Email:       "Admin@SimbaTech.io",
 		Password:    "StrongPass123!",
-	}, "")
-	if regRec.Code != http.StatusCreated {
-		t.Fatalf("expected 201 on register, got %d: %s", regRec.Code, regRec.Body.String())
+	}
+	startRec := doJSON(t, router, http.MethodPost, "/api/v1/auth/register", registerReq, "")
+	if startRec.Code != http.StatusAccepted {
+		t.Fatalf("expected 202 on register, got %d: %s", startRec.Code, startRec.Body.String())
+	}
+	if response := doJSON(t, router, http.MethodPost, "/api/v1/auth/login", domain.LoginRequest{
+		Email: "admin@simbatech.io", Password: "StrongPass123!",
+	}, ""); response.Code != http.StatusUnauthorized {
+		t.Fatalf("unverified account login returned %d; want 401", response.Code)
+	}
+	if len(notifier.registrationCodes) != 1 {
+		t.Fatalf("expected one registration code notification, got %d", len(notifier.registrationCodes))
+	}
+	wrongCode := "000000"
+	if notifier.registrationCodes[0].Code == wrongCode {
+		wrongCode = "000001"
+	}
+	if response := doJSON(t, router, http.MethodPost, "/api/v1/auth/verify-registration",
+		domain.VerifyRegistrationRequest{Email: "admin@simbatech.io", Code: wrongCode}, ""); response.Code != http.StatusBadRequest {
+		t.Fatalf("invalid verification code returned %d; want 400", response.Code)
+	}
+	regRec := doJSON(t, router, http.MethodPost, "/api/v1/auth/verify-registration",
+		domain.VerifyRegistrationRequest{Email: "admin@simbatech.io", Code: notifier.registrationCodes[0].Code}, "")
+	if regRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 after verification, got %d: %s", regRec.Code, regRec.Body.String())
 	}
 
 	regRes := decodeBody[domain.AuthResponse](t, regRec)
@@ -235,16 +307,13 @@ func TestRegisterLoginMeRefreshLogoutFlow(t *testing.T) {
 func TestForgotResetAndChangePasswordFlow(t *testing.T) {
 	router, notifier := setupTestServer()
 
-	regRec := doJSON(t, router, http.MethodPost, "/api/v1/auth/register", domain.RegisterRequest{
+	regRec := registerTestOrganization(t, router, domain.RegisterRequest{
 		CompanyName: "Ops Corp",
 		FirstName:   "Sara",
 		LastName:    "Tadesse",
 		Email:       "sara@opscorp.com",
 		Password:    "InitialPass123!",
-	}, "")
-	if regRec.Code != http.StatusCreated {
-		t.Fatalf("expected 201, got %d: %s", regRec.Code, regRec.Body.String())
-	}
+	})
 	regRes := decodeBody[domain.AuthResponse](t, regRec)
 
 	// Unknown email still returns 200 without generating a reset notification

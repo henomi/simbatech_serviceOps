@@ -37,14 +37,28 @@ func (h *AuthHandler) Register(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	res, err := h.authSvc.Register(r.Context(), req, extractSessionMeta(r))
+	res, err := h.authSvc.Register(r.Context(), req)
 	if err != nil {
 		writeServiceError(w, h.logger, err)
 		return
 	}
 
+	writeJSON(w, http.StatusAccepted, res)
+}
+
+func (h *AuthHandler) VerifyRegistration(w http.ResponseWriter, r *http.Request) {
+	var req domain.VerifyRegistrationRequest
+	if err := decodeJSON(w, r, &req, false); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_json", "invalid JSON request body", nil)
+		return
+	}
+	res, err := h.authSvc.VerifyRegistration(r.Context(), req, extractSessionMeta(r))
+	if err != nil {
+		writeServiceError(w, h.logger, err)
+		return
+	}
 	h.setRefreshCookie(w, res.Tokens.RefreshToken)
-	writeJSON(w, http.StatusCreated, res)
+	writeJSON(w, http.StatusOK, res)
 }
 
 func (h *AuthHandler) Login(w http.ResponseWriter, r *http.Request) {

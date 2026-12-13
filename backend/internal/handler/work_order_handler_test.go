@@ -15,16 +15,13 @@ import (
 
 func TestWorkOrderEndpointsLifecycleAndTenantScope(t *testing.T) {
 	router, _ := setupTenantTestServer(t)
-	registration := doJSON(t, router, http.MethodPost, "/api/v1/auth/register", domain.RegisterRequest{
+	registration := registerTestOrganization(t, router, domain.RegisterRequest{
 		CompanyName: "Work Order Tenant",
 		FirstName:   "Work",
 		LastName:    "Owner",
 		Email:       "wo-owner@example.test",
 		Password:    "OwnerPass123!",
-	}, "")
-	if registration.Code != http.StatusCreated {
-		t.Fatalf("register tenant returned %d: %s", registration.Code, registration.Body.String())
-	}
+	})
 	token := decodeBody[domain.AuthResponse](t, registration).Tokens.AccessToken
 
 	customerResponse := doJSON(t, router, http.MethodPost, "/api/v1/customers", domain.CreateCustomerRequest{
@@ -123,13 +120,13 @@ func TestWorkOrderEndpointsLifecycleAndTenantScope(t *testing.T) {
 		t.Fatalf("assignment was not removed: %d %s", assignmentsResponse.Code, assignmentsResponse.Body.String())
 	}
 
-	secondTenant := doJSON(t, router, http.MethodPost, "/api/v1/auth/register", domain.RegisterRequest{
+	secondTenant := registerTestOrganization(t, router, domain.RegisterRequest{
 		CompanyName: "Other Work Order Tenant",
 		FirstName:   "Other",
 		LastName:    "Owner",
 		Email:       "other-wo-owner@example.test",
 		Password:    "OwnerPass123!",
-	}, "")
+	})
 	otherToken := decodeBody[domain.AuthResponse](t, secondTenant).Tokens.AccessToken
 	if response := doJSON(t, router, http.MethodGet, "/api/v1/work-orders/"+workOrder.ID.String(), nil, otherToken); response.Code != http.StatusNotFound {
 		t.Fatalf("cross-tenant work order get returned %d; want 404", response.Code)
@@ -179,16 +176,13 @@ func uploadWorkOrderFile(
 
 func TestConvertedServiceRequestIsVisibleAsWorkOrder(t *testing.T) {
 	router, _ := setupTenantTestServer(t)
-	registration := doJSON(t, router, http.MethodPost, "/api/v1/auth/register", domain.RegisterRequest{
+	registration := registerTestOrganization(t, router, domain.RegisterRequest{
 		CompanyName: "Converted Work Order Tenant",
 		FirstName:   "Convert",
 		LastName:    "Owner",
 		Email:       "converted-wo-owner@example.test",
 		Password:    "OwnerPass123!",
-	}, "")
-	if registration.Code != http.StatusCreated {
-		t.Fatalf("register tenant returned %d: %s", registration.Code, registration.Body.String())
-	}
+	})
 	tenantToken := decodeBody[domain.AuthResponse](t, registration).Tokens.AccessToken
 	customerResponse := doJSON(t, router, http.MethodPost, "/api/v1/customers", domain.CreateCustomerRequest{
 		Name: "Conversion Customer", Type: "Business", PrimaryContact: "Service Contact", Phone: "+251911000000",

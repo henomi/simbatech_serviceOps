@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
@@ -9,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math/big"
 	"net/mail"
 	"regexp"
 	"strings"
@@ -74,20 +76,33 @@ func (n LogResetNotifier) SendPasswordReset(_ context.Context, user domain.User,
 	return nil
 }
 
+func (n LogResetNotifier) SendRegistrationOTP(_ context.Context, email, code string, expiresAt time.Time) error {
+	logger := n.Logger
+	if logger == nil {
+		logger = slog.Default()
+	}
+	logger.Warn("registration verification code generated; log delivery is for development only",
+		"email", email, "code", code, "expires_at", expiresAt.UTC().Format(time.RFC3339))
+	return nil
+}
+
 // AuthConfig configures token lifetimes, signing secret, and password hashing cost.
 type AuthConfig struct {
-	JWTSecret       string
-	AccessTokenTTL  time.Duration
-	RefreshTokenTTL time.Duration
-	ResetTokenTTL   time.Duration
-	BcryptCost      int
+	JWTSecret                  string
+	AccessTokenTTL             time.Duration
+	RefreshTokenTTL            time.Duration
+	ResetTokenTTL              time.Duration
+	RegistrationOTPTTL         time.Duration
+	RegistrationOTPMaxAttempts int
+	BcryptCost                 int
 }
 
 type AuthService struct {
-	repo     repository.AuthRepository
-	notifier PasswordResetNotifier
-	cfg      AuthConfig
-	now      func() time.Time
+	repo             repository.AuthRepository
+	registrationRepo repository.RegistrationRepository
+	notifier         PasswordResetNotifier
+	cfg              AuthConfig
+	now              func() time.Time
 }
 
 func NewAuthService(repo repository.AuthRepository, notifier PasswordResetNotifier, cfg AuthConfig) *AuthService {
@@ -106,15 +121,19 @@ func NewAuthService(repo repository.AuthRepository, notifier PasswordResetNotifi
 	if cfg.ResetTokenTTL <= 0 {
 		cfg.ResetTokenTTL = time.Hour
 	}
+	if cfg.RegistrationOTPTTL <= 0 {
+		cfg.RegistrationOTPTTL = 10 * time.Minute
+	}
+	if cfg.RegistrationOTPMaxAttempts <= 0 {
+		cfg.RegistrationOTPMaxAttempts = 5
+	}
+	registrationRepo, _ := repo.(repository.RegistrationRepository)
 	return &AuthService{
-		repo:     repo,
-		notifier: notifier,
-		cfg:      cfg,
-		now:      time.Now,
+		repo: repo, registrationRepo: registrationRepo, notifier: notifier, cfg: cfg, now: time.Now,
 	}
 }
 
-func (s *AuthService) Register(ctx context.Context, req domain.RegisterRequest, meta SessionMetadata) (domain.AuthResponse, error) {
+func (s *AuthService) Register(ctx context.Context, req domain.RegisterRequest) (domain.RegistrationOTPResponse, error) {
 	fields := make(map[string]string)
 
 	companyName := strings.TrimSpace(req.CompanyName)
@@ -151,7 +170,7 @@ func (s *AuthService) Register(ctx context.Context, req domain.RegisterRequest, 
 	}
 
 	if len(fields) > 0 {
-		return domain.AuthResponse{}, &domain.ValidationError{
+		return domain.RegistrationOTPResponse{}, &domain.ValidationError{
 			Message: "invalid registration input",
 			Fields:  fields,
 		}
@@ -159,7 +178,7 @@ func (s *AuthService) Register(ctx context.Context, req domain.RegisterRequest, 
 
 	hash, err := bcrypt.GenerateFromPassword([]byte(req.Password), s.cfg.BcryptCost)
 	if err != nil {
-		return domain.AuthResponse{}, fmt.Errorf("hash password: %w", err)
+		return domain.RegistrationOTPResponse{}, fmt.Errorf("hash password: %w", err)
 	}
 
 	now := s.now().UTC()
@@ -191,20 +210,95 @@ func (s *AuthService) Register(ctx context.Context, req domain.RegisterRequest, 
 		UpdatedAt:    now,
 	}
 
-	if err := s.repo.RegisterCompanyAndAdmin(ctx, company, admin); err != nil {
-		return domain.AuthResponse{}, err
+	if s.registrationRepo == nil {
+		return domain.RegistrationOTPResponse{}, errors.New("registration verification repository is not configured")
 	}
+	notifier, ok := s.notifier.(RegistrationOTPNotifier)
+	if !ok {
+		return domain.RegistrationOTPResponse{}, errors.New("registration verification email sender is not configured")
+	}
+	code, err := generateRegistrationCode()
+	if err != nil {
+		return domain.RegistrationOTPResponse{}, err
+	}
+	expiresAt := now.Add(s.cfg.RegistrationOTPTTL)
+	pending := domain.PendingRegistration{
+		Email: email, Company: company, User: admin,
+		CodeHash:  s.registrationCodeHash(email, code),
+		ExpiresAt: expiresAt, CreatedAt: now,
+	}
+	if err := s.registrationRepo.CreatePendingRegistration(ctx, pending, now); err != nil {
+		return domain.RegistrationOTPResponse{}, err
+	}
+	if err := notifier.SendRegistrationOTP(ctx, email, code, expiresAt); err != nil {
+		if deleteErr := s.registrationRepo.DeletePendingRegistration(ctx, email); deleteErr != nil {
+			return domain.RegistrationOTPResponse{}, fmt.Errorf("send registration verification email: %w (also failed to remove pending registration: %v)", err, deleteErr)
+		}
+		return domain.RegistrationOTPResponse{}, fmt.Errorf("send registration verification email: %w", err)
+	}
+	return domain.RegistrationOTPResponse{
+		Message: "verification code sent to your email", Email: email,
+		ExpiresIn: int64(s.cfg.RegistrationOTPTTL.Seconds()),
+	}, nil
+}
 
-	tokens, err := s.issueSession(ctx, admin, meta, now)
+func (s *AuthService) VerifyRegistration(
+	ctx context.Context,
+	req domain.VerifyRegistrationRequest,
+	meta SessionMetadata,
+) (domain.AuthResponse, error) {
+	email, err := normalizeAndValidateEmail(req.Email)
+	if err != nil {
+		return domain.AuthResponse{}, &domain.ValidationError{
+			Message: "invalid registration verification input",
+			Fields:  map[string]string{"email": "valid email is required"},
+		}
+	}
+	code := strings.TrimSpace(req.Code)
+	if len(code) != 6 || !isNumeric(code) {
+		return domain.AuthResponse{}, &domain.ValidationError{
+			Message: "invalid registration verification input",
+			Fields:  map[string]string{"code": "code must be a 6-digit number"},
+		}
+	}
+	if s.registrationRepo == nil {
+		return domain.AuthResponse{}, errors.New("registration verification repository is not configured")
+	}
+	now := s.now().UTC()
+	company, user, err := s.registrationRepo.CompletePendingRegistration(
+		ctx, email, s.registrationCodeHash(email, code), now, s.cfg.RegistrationOTPMaxAttempts,
+	)
 	if err != nil {
 		return domain.AuthResponse{}, err
 	}
+	tokens, err := s.issueSession(ctx, user, meta, now)
+	if err != nil {
+		return domain.AuthResponse{}, err
+	}
+	return domain.AuthResponse{User: user, Company: company, Tokens: tokens}, nil
+}
 
-	return domain.AuthResponse{
-		User:    admin,
-		Company: company,
-		Tokens:  tokens,
-	}, nil
+func (s *AuthService) registrationCodeHash(email, code string) string {
+	mac := hmac.New(sha256.New, []byte(s.cfg.JWTSecret))
+	_, _ = mac.Write([]byte(email + ":" + code))
+	return hex.EncodeToString(mac.Sum(nil))
+}
+
+func generateRegistrationCode() (string, error) {
+	value, err := rand.Int(rand.Reader, big.NewInt(1000000))
+	if err != nil {
+		return "", fmt.Errorf("generate registration verification code: %w", err)
+	}
+	return fmt.Sprintf("%06d", value.Int64()), nil
+}
+
+func isNumeric(value string) bool {
+	for _, char := range value {
+		if char < '0' || char > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 func (s *AuthService) Login(ctx context.Context, req domain.LoginRequest, meta SessionMetadata) (domain.AuthResponse, error) {

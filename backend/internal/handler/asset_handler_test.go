@@ -11,16 +11,13 @@ import (
 
 func TestAssetEndpointsLifecycle(t *testing.T) {
 	router, superToken := setupTenantTestServer(t)
-	registerRec := doJSON(t, router, http.MethodPost, "/api/v1/auth/register", domain.RegisterRequest{
+	registerRec := registerTestOrganization(t, router, domain.RegisterRequest{
 		CompanyName: "Asset Test Tenant",
 		FirstName:   "Tenant",
 		LastName:    "Owner",
 		Email:       "asset-owner@example.test",
 		Password:    "OwnerPass123!",
-	}, "")
-	if registerRec.Code != http.StatusCreated {
-		t.Fatalf("register tenant returned %d: %s", registerRec.Code, registerRec.Body.String())
-	}
+	})
 	tenant := decodeBody[domain.AuthResponse](t, registerRec)
 	token := tenant.Tokens.AccessToken
 

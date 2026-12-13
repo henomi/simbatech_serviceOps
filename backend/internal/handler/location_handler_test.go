@@ -10,16 +10,13 @@ import (
 
 func TestLocationEndpointsLifecycle(t *testing.T) {
 	router, superToken := setupTenantTestServer(t)
-	registerRec := doJSON(t, router, http.MethodPost, "/api/v1/auth/register", domain.RegisterRequest{
+	registerRec := registerTestOrganization(t, router, domain.RegisterRequest{
 		CompanyName: "Location Test Tenant",
 		FirstName:   "Tenant",
 		LastName:    "Owner",
 		Email:       "location-owner@example.test",
 		Password:    "OwnerPass123!",
-	}, "")
-	if registerRec.Code != http.StatusCreated {
-		t.Fatalf("register tenant returned %d: %s", registerRec.Code, registerRec.Body.String())
-	}
+	})
 	tenant := decodeBody[domain.AuthResponse](t, registerRec)
 
 	customerRec := doJSON(t, router, http.MethodPost, "/api/v1/customers", domain.CreateCustomerRequest{

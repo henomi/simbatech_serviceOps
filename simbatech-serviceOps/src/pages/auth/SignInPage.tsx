@@ -63,7 +63,7 @@ const AuthThemeCorner: React.FC = () => {
 };
 
 export const SignInPage: React.FC = () => {
-  const {signInWithCredentials, signInAsRole} = useAuth();
+  const {currentUser, signInWithCredentials, signInAsRole} = useAuth();
   const {navigate, query} = useRouter();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -110,6 +110,23 @@ export const SignInPage: React.FC = () => {
                 Sign in with an account registered in this workspace.
               </p>
             </div>
+
+            {currentUser ? (
+              <div className="flex flex-col gap-2 rounded-sm border border-outline bg-surface p-3">
+                <p className="text-body-sm text-on-surface-muted">
+                  Already signed in as <span className="font-label text-on-surface">{currentUser.fullName}</span>.
+                </p>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  className="w-full justify-center"
+                  onClick={() => navigate(ROLE_METADATA[currentUser.role].defaultRoute, {replace: true})}
+                >
+                  Continue to Your Workspace
+                  <ArrowRight className="w-4 h-4" aria-hidden="true" />
+                </Button>
+              </div>
+            ) : null}
 
             {notice ? (
               <div className="px-3.5 py-2.5 rounded-sm bg-success-container text-on-success-container text-body-sm">

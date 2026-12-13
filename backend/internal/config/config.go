@@ -10,15 +10,23 @@ import (
 
 // Config holds runtime configuration for the API server.
 type Config struct {
-	Env             string
-	Port            string
-	DatabaseURL     string
-	JWTSecret       string
-	AccessTokenTTL  time.Duration
-	RefreshTokenTTL time.Duration
-	ResetTokenTTL   time.Duration
-	CORSOrigins     []string
-	CookieSecure    bool
+	Env                        string
+	Port                       string
+	DatabaseURL                string
+	JWTSecret                  string
+	AccessTokenTTL             time.Duration
+	RefreshTokenTTL            time.Duration
+	ResetTokenTTL              time.Duration
+	RegistrationOTPTTL         time.Duration
+	RegistrationOTPMaxAttempts int
+	MailerDriver               string
+	SMTPHost                   string
+	SMTPPort                   int
+	SMTPUsername               string
+	SMTPPassword               string
+	SMTPFrom                   string
+	CORSOrigins                []string
+	CookieSecure               bool
 }
 
 // Load reads configuration from environment variables with sensible defaults for local development.
@@ -68,6 +76,46 @@ func Load() (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
+	registrationOTPTTL, err := getDurationEnv("REGISTRATION_OTP_TTL", 10*time.Minute)
+	if err != nil {
+		return Config{}, err
+	}
+	registrationOTPMaxAttempts, err := getIntEnv("REGISTRATION_OTP_MAX_ATTEMPTS", 5)
+	if err != nil {
+		return Config{}, err
+	}
+	if registrationOTPMaxAttempts < 1 || registrationOTPMaxAttempts > 20 {
+		return Config{}, fmt.Errorf("REGISTRATION_OTP_MAX_ATTEMPTS must be between 1 and 20")
+	}
+
+	smtpUsername := getEnv("SMTP_USERNAME", os.Getenv("GMAIL_ADDRESS"))
+	smtpPassword := getEnv("SMTP_PASSWORD", os.Getenv("GMAIL_APP_PASSWORD"))
+	mailerDriver := strings.ToLower(getEnv("MAILER_DRIVER", ""))
+	if mailerDriver == "" {
+		if smtpUsername != "" && smtpPassword != "" {
+			mailerDriver = "smtp"
+		} else {
+			mailerDriver = "log"
+		}
+	}
+	if mailerDriver != "smtp" && mailerDriver != "log" {
+		return Config{}, fmt.Errorf("MAILER_DRIVER must be smtp or log")
+	}
+	smtpPort, err := getIntEnv("SMTP_PORT", 587)
+	if err != nil {
+		return Config{}, err
+	}
+	if smtpPort < 1 || smtpPort > 65535 {
+		return Config{}, fmt.Errorf("SMTP_PORT must be between 1 and 65535")
+	}
+	smtpHost := getEnv("SMTP_HOST", "smtp.gmail.com")
+	smtpFrom := getEnv("SMTP_FROM", smtpUsername)
+	if mailerDriver == "smtp" && (smtpHost == "" || smtpUsername == "" || smtpPassword == "" || smtpFrom == "") {
+		return Config{}, fmt.Errorf("SMTP_HOST, SMTP_USERNAME, SMTP_PASSWORD, and SMTP_FROM are required when MAILER_DRIVER=smtp")
+	}
+	if env == "production" && mailerDriver != "smtp" {
+		return Config{}, fmt.Errorf("MAILER_DRIVER=smtp is required in production for registration verification")
+	}
 
 	corsRaw := getEnv("CORS_ORIGINS", "http://localhost:5173,http://localhost:3000")
 	var corsOrigins []string
@@ -84,16 +132,36 @@ func Load() (Config, error) {
 	}
 
 	return Config{
-		Env:             env,
-		Port:            getEnv("PORT", "8080"),
-		DatabaseURL:     dbURL,
-		JWTSecret:       jwtSecret,
-		AccessTokenTTL:  accessTTL,
-		RefreshTokenTTL: refreshTTL,
-		ResetTokenTTL:   resetTTL,
-		CORSOrigins:     corsOrigins,
-		CookieSecure:    cookieSecure,
+		Env:                        env,
+		Port:                       getEnv("PORT", "8080"),
+		DatabaseURL:                dbURL,
+		JWTSecret:                  jwtSecret,
+		AccessTokenTTL:             accessTTL,
+		RefreshTokenTTL:            refreshTTL,
+		ResetTokenTTL:              resetTTL,
+		RegistrationOTPTTL:         registrationOTPTTL,
+		RegistrationOTPMaxAttempts: registrationOTPMaxAttempts,
+		MailerDriver:               mailerDriver,
+		SMTPHost:                   smtpHost,
+		SMTPPort:                   smtpPort,
+		SMTPUsername:               smtpUsername,
+		SMTPPassword:               smtpPassword,
+		SMTPFrom:                   smtpFrom,
+		CORSOrigins:                corsOrigins,
+		CookieSecure:               cookieSecure,
 	}, nil
+}
+
+func getIntEnv(key string, fallback int) (int, error) {
+	value := os.Getenv(key)
+	if value == "" {
+		return fallback, nil
+	}
+	result, err := strconv.Atoi(value)
+	if err != nil {
+		return 0, fmt.Errorf("invalid integer for %s: %w", key, err)
+	}
+	return result, nil
 }
 
 func getEnv(key, fallback string) string {

@@ -16,17 +16,19 @@ const (
 )
 
 var (
-	ErrEmailAlreadyExists  = errors.New("email already exists")
-	ErrCompanySlugExists   = errors.New("company slug already exists")
-	ErrInvalidCredentials  = errors.New("invalid email or password")
-	ErrUserInactive        = errors.New("user account is inactive")
-	ErrUserNotFound        = errors.New("user not found")
-	ErrInvalidRefreshToken = errors.New("invalid or expired refresh token")
-	ErrRefreshTokenReused  = errors.New("refresh token reuse detected")
-	ErrInvalidResetToken   = errors.New("invalid or expired password reset token")
-	ErrInvalidCurrentPass  = errors.New("current password is incorrect")
-	ErrSamePassword        = errors.New("new password must differ from current password")
-	ErrValidation          = errors.New("validation error")
+	ErrEmailAlreadyExists         = errors.New("email already exists")
+	ErrCompanySlugExists          = errors.New("company slug already exists")
+	ErrInvalidCredentials         = errors.New("invalid email or password")
+	ErrUserInactive               = errors.New("user account is inactive")
+	ErrUserNotFound               = errors.New("user not found")
+	ErrInvalidRefreshToken        = errors.New("invalid or expired refresh token")
+	ErrRefreshTokenReused         = errors.New("refresh token reuse detected")
+	ErrInvalidResetToken          = errors.New("invalid or expired password reset token")
+	ErrInvalidCurrentPass         = errors.New("current password is incorrect")
+	ErrSamePassword               = errors.New("new password must differ from current password")
+	ErrValidation                 = errors.New("validation error")
+	ErrInvalidRegistrationOTP     = errors.New("invalid or expired registration code")
+	ErrRegistrationOTPRateLimited = errors.New("registration code was recently sent")
 )
 
 // ValidationError carries field-level validation issues.
@@ -108,6 +110,27 @@ type RegisterRequest struct {
 	LastName    string `json:"last_name"`
 	Email       string `json:"email"`
 	Password    string `json:"password"`
+}
+
+type VerifyRegistrationRequest struct {
+	Email string `json:"email"`
+	Code  string `json:"code"`
+}
+
+type RegistrationOTPResponse struct {
+	Message   string `json:"message"`
+	Email     string `json:"email"`
+	ExpiresIn int64  `json:"expires_in"`
+}
+
+type PendingRegistration struct {
+	Email     string
+	Company   Company
+	User      User
+	CodeHash  string
+	ExpiresAt time.Time
+	Attempts  int
+	CreatedAt time.Time
 }
 
 type LoginRequest struct {

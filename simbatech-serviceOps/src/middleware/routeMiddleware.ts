@@ -567,16 +567,13 @@ export function evaluateRouteMiddleware(input: {
   const {pathname, currentUser, organizations, permissionMatrix} = input;
   const cleanPath = pathname === '' ? '/' : pathname;
 
-  // Root path resolves intelligently based on auth state and role
+  // Show sign-in on startup; authenticated users can explicitly continue to their workspace.
   if (cleanPath === '/') {
-    if (!currentUser) {
-      return {status: 'redirect', to: '/sign-in', reason: 'Unauthenticated root request'};
+    const signInRoute = ROUTE_DEFINITIONS.find((route) => route.id === 'sign-in');
+    if (!signInRoute) {
+      return {status: 'not_found', path: cleanPath};
     }
-    return {
-      status: 'redirect',
-      to: ROLE_METADATA[currentUser.role].defaultRoute,
-      reason: 'Role default workspace',
-    };
+    return {status: 'ok', matched: {route: signInRoute, params: {}}};
   }
 
   const matched = matchRoutePattern(cleanPath);

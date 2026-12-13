@@ -5,6 +5,15 @@ When you're ready, start your application by running:
 
 Your application will be available at http://localhost:8080.
 
+### Registration email verification
+
+Local development can use `MAILER_DRIVER=log`; the verification code is written to
+the application log. For real email delivery, set `MAILER_DRIVER=smtp` and provide
+`SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, and `SMTP_FROM`. Gmail
+accounts should use an app password, not the account password. Port 465 uses
+implicit TLS; port 587 uses SMTP submission with STARTTLS. Production requires
+SMTP delivery to be configured.
+
 ### Deploying your application to the cloud
 
 First, build your image, e.g.: `docker build -t myapp .`.

@@ -6,7 +6,7 @@ import {useTheme} from '../../context/ThemeContext';
 import {Button} from '../../components/ui/Primitives';
 
 export const RegisterOrgPage: React.FC = () => {
-  const {registerOrganization, setCurrency} = useAuth();
+  const {registerOrganization, verifyOrganizationRegistration, setCurrency} = useAuth();
   const {navigate} = useRouter();
   const {theme, toggleTheme} = useTheme();
 
@@ -17,6 +17,9 @@ export const RegisterOrgPage: React.FC = () => {
   const [phone, setPhone] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [verificationCode, setVerificationCode] = useState('');
+  const [pendingEmail, setPendingEmail] = useState('');
+  const [verificationStep, setVerificationStep] = useState(false);
   const [error, setError] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
 
@@ -31,17 +34,52 @@ export const RegisterOrgPage: React.FC = () => {
 
     setIsSubmitting(true);
     try {
-      await registerOrganization({
+      const result = await registerOrganization({
         companyName: orgName.trim(),
         firstName,
         lastName: lastNameParts.join(' '),
         email: email.trim().toLowerCase(),
         password,
       });
+      setPendingEmail(result.email);
+      setVerificationStep(true);
+    } catch (error) {
+      setError(error instanceof Error ? error.message : 'Organization registration failed.');
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const handleVerify = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError('');
+    setIsSubmitting(true);
+    try {
+      await verifyOrganizationRegistration(pendingEmail, verificationCode.trim());
       setCurrency(defaultCurrency);
       navigate('/dashboard', {replace: true});
     } catch (error) {
-      setError(error instanceof Error ? error.message : 'Organization registration failed.');
+      setError(error instanceof Error ? error.message : 'Unable to verify your email.');
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const handleResendCode = async () => {
+    setError('');
+    setIsSubmitting(true);
+    try {
+      const result = await registerOrganization({
+        companyName: orgName.trim(),
+        firstName: ownerName.trim().split(/\s+/)[0],
+        lastName: ownerName.trim().split(/\s+/).slice(1).join(' '),
+        email: pendingEmail,
+        password,
+      });
+      setPendingEmail(result.email);
+      setVerificationCode('');
+    } catch (error) {
+      setError(error instanceof Error ? error.message : 'Unable to resend the verification code.');
     } finally {
       setIsSubmitting(false);
     }
@@ -87,9 +125,13 @@ export const RegisterOrgPage: React.FC = () => {
       <main className="lg:col-span-7 p-6 sm:p-10 flex items-center justify-center">
         <div className="w-full max-w-lg bg-surface-card border border-outline rounded-md p-6 sm:p-8 shadow-sm flex flex-col gap-5">
           <div>
-            <h2 className="font-headline text-headline-md text-on-surface">Organization Registration</h2>
+            <h2 className="font-headline text-headline-md text-on-surface">
+              {verificationStep ? 'Verify Your Email' : 'Organization Registration'}
+            </h2>
             <p className="text-body-sm text-on-surface-muted mt-1">
-              Create your organization workspace and Organization Owner account.
+              {verificationStep
+                ? `Enter the 6-digit code sent to ${pendingEmail}.`
+                : 'Create your organization workspace and Organization Owner account.'}
             </p>
           </div>
 
@@ -99,7 +141,44 @@ export const RegisterOrgPage: React.FC = () => {
             </div>
           ) : null}
 
-          <form onSubmit={handleSubmit} className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <form onSubmit={verificationStep ? handleVerify : handleSubmit} className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            {verificationStep ? (
+              <>
+                <label className="flex flex-col gap-1.5 sm:col-span-2">
+                  <span className="text-label-md text-on-surface">Email Verification Code *</span>
+                  <input
+                    type="text"
+                    required
+                    inputMode="numeric"
+                    autoComplete="one-time-code"
+                    pattern="[0-9]{6}"
+                    maxLength={6}
+                    value={verificationCode}
+                    onChange={(e) => setVerificationCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                    placeholder="6-digit code"
+                    className="px-3 py-2 rounded-sm bg-surface border border-outline-strong text-body-md text-on-surface focus:border-secondary focus:outline-none"
+                  />
+                </label>
+                <Button
+                  type="submit"
+                  variant="primary"
+                  disabled={isSubmitting}
+                  className="sm:col-span-2 w-full justify-center py-2.5"
+                >
+                  {isSubmitting ? 'Verifying...' : 'Verify Email & Create Account'}
+                </Button>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  disabled={isSubmitting}
+                  className="sm:col-span-2 w-full justify-center py-2.5"
+                  onClick={() => void handleResendCode()}
+                >
+                  Resend Verification Code
+                </Button>
+              </>
+            ) : (
+              <>
             <label className="flex flex-col gap-1.5 sm:col-span-2">
               <span className="text-label-md text-on-surface">Organization Name *</span>
               <input
@@ -190,8 +269,10 @@ export const RegisterOrgPage: React.FC = () => {
               disabled={isSubmitting}
               className="sm:col-span-2 w-full justify-center py-2.5"
             >
-              {isSubmitting ? 'Creating account...' : 'Create Organization Account'}
+              {isSubmitting ? 'Sending verification code...' : 'Continue with Email Verification'}
             </Button>
+              </>
+            )}
           </form>
 
           <div className="pt-4 border-t border-outline flex items-center justify-between text-body-sm">

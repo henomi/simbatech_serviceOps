@@ -159,7 +159,7 @@ const AppRouterOutlet: React.FC = () => {
   const {evaluation, pathname} = useRouter();
   const {isAuthLoading} = useAuth();
 
-  if (isAuthLoading) {
+  if (isAuthLoading && pathname !== '/') {
     return <RouteSuspenseFallback />;
   }
 

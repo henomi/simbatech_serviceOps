@@ -9,16 +9,13 @@ import (
 
 func TestScheduleEndpointsLifecycle(t *testing.T) {
 	router, _ := setupTenantTestServer(t)
-	registration := doJSON(t, router, http.MethodPost, "/api/v1/auth/register", domain.RegisterRequest{
+	registration := registerTestOrganization(t, router, domain.RegisterRequest{
 		CompanyName: "Schedule Tenant",
 		FirstName:   "Schedule",
 		LastName:    "Owner",
 		Email:       "schedule-owner@example.test",
 		Password:    "OwnerPass123!",
-	}, "")
-	if registration.Code != http.StatusCreated {
-		t.Fatalf("register tenant returned %d: %s", registration.Code, registration.Body.String())
-	}
+	})
 	token := decodeBody[domain.AuthResponse](t, registration).Tokens.AccessToken
 
 	technicianUserResponse := doJSON(t, router, http.MethodPost, "/api/v1/users", domain.CreateUserRequest{

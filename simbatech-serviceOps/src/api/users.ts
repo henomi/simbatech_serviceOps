@@ -1,3 +1,5 @@
+import {AuthApiError} from './auth';
+
 export type BackendUserRole = 'admin' | 'manager' | 'technician' | 'member';
 
 export interface BackendUser {
@@ -28,8 +30,12 @@ async function request<T>(path: string, accessToken: string, options: RequestIni
   });
   const payload: unknown = await response.json();
   if (!response.ok) {
-    const error = payload as {error?: {message?: string}};
-    throw new Error(error.error?.message ?? `Request failed with HTTP ${response.status}`);
+    const error = payload as {error?: {code?: string; message?: string}};
+    throw new AuthApiError(
+      error.error?.message ?? `Request failed with HTTP ${response.status}`,
+      response.status,
+      error.error?.code,
+    );
   }
   return payload as T;
 }

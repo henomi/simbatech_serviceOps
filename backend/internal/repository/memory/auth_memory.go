@@ -13,28 +13,99 @@ import (
 
 // AuthMemoryRepository is an in-memory repository implementing both AuthRepository and TenantRepository.
 type AuthMemoryRepository struct {
-	mu          sync.RWMutex
-	companies   map[uuid.UUID]domain.Company
-	slugIndex   map[string]uuid.UUID
-	settings    map[uuid.UUID]domain.TenantSettings
-	users       map[uuid.UUID]domain.User
-	emailIndex  map[string]uuid.UUID
-	refresh     map[string]domain.RefreshToken
-	refreshByID map[uuid.UUID]string
-	resets      map[string]domain.PasswordResetToken
+	mu                   sync.RWMutex
+	companies            map[uuid.UUID]domain.Company
+	slugIndex            map[string]uuid.UUID
+	settings             map[uuid.UUID]domain.TenantSettings
+	users                map[uuid.UUID]domain.User
+	emailIndex           map[string]uuid.UUID
+	refresh              map[string]domain.RefreshToken
+	refreshByID          map[uuid.UUID]string
+	resets               map[string]domain.PasswordResetToken
+	pendingRegistrations map[string]domain.PendingRegistration
 }
 
 func NewAuthMemoryRepository() *AuthMemoryRepository {
 	return &AuthMemoryRepository{
-		companies:   make(map[uuid.UUID]domain.Company),
-		slugIndex:   make(map[string]uuid.UUID),
-		settings:    make(map[uuid.UUID]domain.TenantSettings),
-		users:       make(map[uuid.UUID]domain.User),
-		emailIndex:  make(map[string]uuid.UUID),
-		refresh:     make(map[string]domain.RefreshToken),
-		refreshByID: make(map[uuid.UUID]string),
-		resets:      make(map[string]domain.PasswordResetToken),
+		companies:            make(map[uuid.UUID]domain.Company),
+		slugIndex:            make(map[string]uuid.UUID),
+		settings:             make(map[uuid.UUID]domain.TenantSettings),
+		users:                make(map[uuid.UUID]domain.User),
+		emailIndex:           make(map[string]uuid.UUID),
+		refresh:              make(map[string]domain.RefreshToken),
+		refreshByID:          make(map[uuid.UUID]string),
+		resets:               make(map[string]domain.PasswordResetToken),
+		pendingRegistrations: make(map[string]domain.PendingRegistration),
 	}
+}
+
+func (r *AuthMemoryRepository) CreatePendingRegistration(_ context.Context, pending domain.PendingRegistration, now time.Time) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if _, exists := r.emailIndex[pending.Email]; exists {
+		return domain.ErrEmailAlreadyExists
+	}
+	if _, exists := r.slugIndex[pending.Company.Slug]; exists {
+		return domain.ErrCompanySlugExists
+	}
+	if existing, exists := r.pendingRegistrations[pending.Email]; exists && existing.CreatedAt.Add(time.Minute).After(now) {
+		return domain.ErrRegistrationOTPRateLimited
+	}
+	r.pendingRegistrations[pending.Email] = pending
+	return nil
+}
+
+func (r *AuthMemoryRepository) CompletePendingRegistration(
+	_ context.Context,
+	email, codeHash string,
+	now time.Time,
+	maxAttempts int,
+) (domain.Company, domain.User, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	pending, exists := r.pendingRegistrations[email]
+	if !exists {
+		return domain.Company{}, domain.User{}, domain.ErrInvalidRegistrationOTP
+	}
+	if !pending.ExpiresAt.After(now) {
+		delete(r.pendingRegistrations, email)
+		return domain.Company{}, domain.User{}, domain.ErrInvalidRegistrationOTP
+	}
+	if pending.CodeHash != codeHash {
+		pending.Attempts++
+		if pending.Attempts >= maxAttempts {
+			delete(r.pendingRegistrations, email)
+		} else {
+			r.pendingRegistrations[email] = pending
+		}
+		return domain.Company{}, domain.User{}, domain.ErrInvalidRegistrationOTP
+	}
+	if _, exists := r.emailIndex[email]; exists {
+		delete(r.pendingRegistrations, email)
+		return domain.Company{}, domain.User{}, domain.ErrEmailAlreadyExists
+	}
+	if _, exists := r.slugIndex[pending.Company.Slug]; exists {
+		delete(r.pendingRegistrations, email)
+		return domain.Company{}, domain.User{}, domain.ErrCompanySlugExists
+	}
+	company, user := pending.Company, pending.User
+	if company.Branches == nil {
+		company.Branches = []string{}
+	}
+	r.companies[company.ID] = company
+	r.slugIndex[company.Slug] = company.ID
+	r.settings[company.ID] = domain.DefaultTenantSettings(company, company.CreatedAt)
+	r.users[user.ID] = user
+	r.emailIndex[user.Email] = user.ID
+	delete(r.pendingRegistrations, email)
+	return company, user, nil
+}
+
+func (r *AuthMemoryRepository) DeletePendingRegistration(_ context.Context, email string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	delete(r.pendingRegistrations, email)
+	return nil
 }
 
 func (r *AuthMemoryRepository) RegisterCompanyAndAdmin(_ context.Context, company domain.Company, admin domain.User) error {

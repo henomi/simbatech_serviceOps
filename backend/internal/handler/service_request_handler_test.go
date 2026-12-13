@@ -9,16 +9,13 @@ import (
 
 func TestServiceRequestEndpointsLifecycleAndRelations(t *testing.T) {
 	router, superToken := setupTenantTestServer(t)
-	registerRec := doJSON(t, router, http.MethodPost, "/api/v1/auth/register", domain.RegisterRequest{
+	registerRec := registerTestOrganization(t, router, domain.RegisterRequest{
 		CompanyName: "Service Request Tenant",
 		FirstName:   "Tenant",
 		LastName:    "Owner",
 		Email:       "sr-owner@example.test",
 		Password:    "OwnerPass123!",
-	}, "")
-	if registerRec.Code != http.StatusCreated {
-		t.Fatalf("register tenant returned %d: %s", registerRec.Code, registerRec.Body.String())
-	}
+	})
 	tenant := decodeBody[domain.AuthResponse](t, registerRec)
 	token := tenant.Tokens.AccessToken
 

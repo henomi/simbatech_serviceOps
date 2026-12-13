@@ -14,16 +14,13 @@ import (
 
 func TestFieldOperationEndpoints(t *testing.T) {
 	router, _ := setupTenantTestServer(t)
-	registration := doJSON(t, router, http.MethodPost, "/api/v1/auth/register", domain.RegisterRequest{
+	registration := registerTestOrganization(t, router, domain.RegisterRequest{
 		CompanyName: "Field Operations Tenant",
 		FirstName:   "Field",
 		LastName:    "Owner",
 		Email:       "field-owner@example.test",
 		Password:    "OwnerPass123!",
-	}, "")
-	if registration.Code != http.StatusCreated {
-		t.Fatalf("register tenant returned %d: %s", registration.Code, registration.Body.String())
-	}
+	})
 	token := decodeBody[domain.AuthResponse](t, registration).Tokens.AccessToken
 
 	customerResponse := doJSON(t, router, http.MethodPost, "/api/v1/customers", domain.CreateCustomerRequest{
