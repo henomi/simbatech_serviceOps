@@ -80,6 +80,13 @@ func setupTestServer() (http.Handler, *testNotifier) {
 	assetSvc := service.NewAssetService(assetRepo, requestRepo, workOrderRepo)
 	workOrderSvc := service.NewWorkOrderService(workOrderRepo, customerRepo, locationRepo, assetRepo)
 	serviceRequestSvc := service.NewServiceRequestService(requestRepo, customerRepo, locationRepo, assetRepo)
+	technicianRepo := memory.NewTechnicianMemoryRepository()
+	teamRepo := memory.NewTeamMemoryRepository()
+	scheduleRepo := memory.NewScheduleMemoryRepository(workOrderRepo)
+	technicianSvc := service.NewTechnicianService(technicianRepo, repo, workOrderRepo)
+	teamSvc := service.NewTeamService(teamRepo, technicianRepo)
+	scheduleSvc := service.NewScheduleService(scheduleRepo, workOrderRepo, technicianRepo)
+	fieldOperationSvc := service.NewFieldOperationService(workOrderSvc, workOrderRepo)
 
 	authHandler := handler.NewAuthHandler(authSvc, logger, 24*time.Hour, false)
 	tenantHandler := handler.NewTenantHandler(tenantSvc, logger)
@@ -89,8 +96,12 @@ func setupTestServer() (http.Handler, *testNotifier) {
 	assetHandler := handler.NewAssetHandler(assetSvc, logger)
 	serviceRequestHandler := handler.NewServiceRequestHandler(serviceRequestSvc, logger)
 	workOrderHandler := handler.NewWorkOrderHandler(workOrderSvc, logger)
+	technicianHandler := handler.NewTechnicianHandler(technicianSvc, logger)
+	teamHandler := handler.NewTeamHandler(teamSvc, logger)
+	scheduleHandler := handler.NewScheduleHandler(scheduleSvc, logger)
+	fieldOperationHandler := handler.NewFieldOperationHandler(fieldOperationSvc, logger)
 	healthHandler := handler.NewHealthHandler(nil)
-	router := server.NewRouter(authSvc, authHandler, tenantHandler, userHandler, customerHandler, locationHandler, assetHandler, serviceRequestHandler, workOrderHandler, nil, nil, nil, healthHandler, []string{"http://localhost:5173"}, logger)
+	router := server.NewRouter(authSvc, authHandler, tenantHandler, userHandler, customerHandler, locationHandler, assetHandler, serviceRequestHandler, workOrderHandler, technicianHandler, teamHandler, scheduleHandler, fieldOperationHandler, healthHandler, []string{"http://localhost:5173"}, logger)
 	return &testRouter{handler: router, notifier: notifier}, notifier
 }
 

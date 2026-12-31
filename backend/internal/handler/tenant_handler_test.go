@@ -39,6 +39,7 @@ func setupTenantTestServer(t *testing.T) (http.Handler, string) {
 	workOrderRepo := memory.NewWorkOrderMemoryRepository()
 	requestRepo := memory.NewServiceRequestMemoryRepository(workOrderRepo)
 	technicianRepo := memory.NewTechnicianMemoryRepository()
+	teamRepo := memory.NewTeamMemoryRepository()
 	scheduleRepo := memory.NewScheduleMemoryRepository(workOrderRepo)
 	locationRepo.SetAssetRepository(assetRepo)
 	customerSvc := service.NewCustomerService(customerRepo, locationRepo, assetRepo, requestRepo, workOrderRepo)
@@ -47,6 +48,7 @@ func setupTenantTestServer(t *testing.T) (http.Handler, string) {
 	workOrderSvc := service.NewWorkOrderService(workOrderRepo, customerRepo, locationRepo, assetRepo)
 	serviceRequestSvc := service.NewServiceRequestService(requestRepo, customerRepo, locationRepo, assetRepo)
 	technicianSvc := service.NewTechnicianService(technicianRepo, repo, workOrderRepo)
+	teamSvc := service.NewTeamService(teamRepo, technicianRepo)
 	scheduleSvc := service.NewScheduleService(scheduleRepo, workOrderRepo, technicianRepo)
 	fieldOperationSvc := service.NewFieldOperationService(workOrderSvc, workOrderRepo)
 
@@ -59,10 +61,11 @@ func setupTenantTestServer(t *testing.T) (http.Handler, string) {
 	serviceRequestHandler := handler.NewServiceRequestHandler(serviceRequestSvc, logger)
 	workOrderHandler := handler.NewWorkOrderHandler(workOrderSvc, logger)
 	technicianHandler := handler.NewTechnicianHandler(technicianSvc, logger)
+	teamHandler := handler.NewTeamHandler(teamSvc, logger)
 	scheduleHandler := handler.NewScheduleHandler(scheduleSvc, logger)
 	fieldOperationHandler := handler.NewFieldOperationHandler(fieldOperationSvc, logger)
 	healthHandler := handler.NewHealthHandler(nil)
-	router := server.NewRouter(authSvc, authHandler, tenantHandler, userHandler, customerHandler, locationHandler, assetHandler, serviceRequestHandler, workOrderHandler, technicianHandler, scheduleHandler, fieldOperationHandler, healthHandler, []string{"http://localhost:5173"}, logger)
+	router := server.NewRouter(authSvc, authHandler, tenantHandler, userHandler, customerHandler, locationHandler, assetHandler, serviceRequestHandler, workOrderHandler, technicianHandler, teamHandler, scheduleHandler, fieldOperationHandler, healthHandler, []string{"http://localhost:5173"}, logger)
 
 	// Seed a platform super_admin account and log in via HTTP to get a valid JWT.
 	now := time.Now().UTC()

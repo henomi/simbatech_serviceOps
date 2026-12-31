@@ -41,6 +41,7 @@ func main() {
 		requestRepo    repository.ServiceRequestRepository
 		workOrderRepo  repository.WorkOrderRepository
 		technicianRepo repository.TechnicianRepository
+		teamRepo       repository.TeamRepository
 		scheduleRepo   repository.ScheduleRepository
 		dbPinger       handler.DBPinger
 	)
@@ -66,6 +67,7 @@ func main() {
 		workOrderRepo = postgres.NewWorkOrderPostgresRepository(pool)
 		requestRepo = postgres.NewServiceRequestPostgresRepository(pool)
 		technicianRepo = postgres.NewTechnicianPostgresRepository(pool)
+		teamRepo = postgres.NewTeamPostgresRepository(pool)
 		scheduleRepo = postgres.NewSchedulePostgresRepository(pool)
 		dbPinger = pool
 		logger.Info("connected to PostgreSQL and applied migrations")
@@ -89,6 +91,7 @@ func main() {
 		workOrderRepo = memWorkOrderRepo
 		requestRepo = memRequestRepo
 		technicianRepo = memory.NewTechnicianMemoryRepository()
+		teamRepo = memory.NewTeamMemoryRepository()
 		scheduleRepo = memory.NewScheduleMemoryRepository(memWorkOrderRepo)
 		logger.Warn("DATABASE_URL not set; using in-memory repository (non-persistent, development only)")
 	}
@@ -120,6 +123,7 @@ func main() {
 	serviceRequestSvc := service.NewServiceRequestService(requestRepo, customerRepo, locationRepo, assetRepo)
 	workOrderSvc := service.NewWorkOrderService(workOrderRepo, customerRepo, locationRepo, assetRepo)
 	technicianSvc := service.NewTechnicianService(technicianRepo, authRepo, workOrderRepo)
+	teamSvc := service.NewTeamService(teamRepo, technicianRepo)
 	scheduleSvc := service.NewScheduleService(scheduleRepo, workOrderRepo, technicianRepo)
 	fieldOperationSvc := service.NewFieldOperationService(workOrderSvc, workOrderRepo)
 
@@ -132,11 +136,12 @@ func main() {
 	serviceRequestHandler := handler.NewServiceRequestHandler(serviceRequestSvc, logger)
 	workOrderHandler := handler.NewWorkOrderHandler(workOrderSvc, logger)
 	technicianHandler := handler.NewTechnicianHandler(technicianSvc, logger)
+	teamHandler := handler.NewTeamHandler(teamSvc, logger)
 	scheduleHandler := handler.NewScheduleHandler(scheduleSvc, logger)
 	fieldOperationHandler := handler.NewFieldOperationHandler(fieldOperationSvc, logger)
 	healthHandler := handler.NewHealthHandler(dbPinger)
 
-	router := server.NewRouter(authSvc, authHandler, tenantHandler, userHandler, customerHandler, locationHandler, assetHandler, serviceRequestHandler, workOrderHandler, technicianHandler, scheduleHandler, fieldOperationHandler, healthHandler, cfg.CORSOrigins, logger)
+	router := server.NewRouter(authSvc, authHandler, tenantHandler, userHandler, customerHandler, locationHandler, assetHandler, serviceRequestHandler, workOrderHandler, technicianHandler, teamHandler, scheduleHandler, fieldOperationHandler, healthHandler, cfg.CORSOrigins, logger)
 
 	srv := &http.Server{
 		Addr:              ":" + cfg.Port,

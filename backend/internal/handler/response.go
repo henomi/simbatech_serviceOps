@@ -120,6 +120,10 @@ func writeServiceError(w http.ResponseWriter, logger *slog.Logger, err error) {
 		writeError(w, http.StatusForbidden, "tenant_inactive", "company account is suspended or deactivated", nil)
 	case errors.Is(err, domain.ErrForbidden):
 		writeError(w, http.StatusForbidden, "forbidden", "you do not have permission to perform this action", nil)
+	case errors.Is(err, domain.ErrTeamNotFound):
+		writeError(w, http.StatusNotFound, "team_not_found", "team not found", nil)
+	case errors.Is(err, domain.ErrTeamExists):
+		writeError(w, http.StatusConflict, "team_exists", "a team with this name already exists", nil)
 	default:
 		if logger != nil {
 			logger.Error("unhandled service error", "error", err)

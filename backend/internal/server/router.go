@@ -21,6 +21,7 @@ func NewRouter(
 	serviceRequestHandler *handler.ServiceRequestHandler,
 	workOrderHandler *handler.WorkOrderHandler,
 	technicianHandler *handler.TechnicianHandler,
+	teamHandler *handler.TeamHandler,
 	scheduleHandler *handler.ScheduleHandler,
 	fieldOperationHandler *handler.FieldOperationHandler,
 	healthHandler *handler.HealthHandler,
@@ -126,6 +127,15 @@ func NewRouter(
 		mux.Handle("PUT /api/v1/technicians/{id}/availability", authenticate(http.HandlerFunc(technicianHandler.UpdateAvailability)))
 		mux.Handle("GET /api/v1/technicians/{id}/performance", authenticate(http.HandlerFunc(technicianHandler.GetPerformance)))
 		mux.Handle("PATCH /api/v1/technicians/{id}/location", authenticate(http.HandlerFunc(technicianHandler.UpdateLocation)))
+	}
+	if teamHandler != nil {
+		mux.Handle("POST /api/v1/teams", authenticate(http.HandlerFunc(teamHandler.CreateTeam)))
+		mux.Handle("GET /api/v1/teams", authenticate(http.HandlerFunc(teamHandler.ListTeams)))
+		mux.Handle("GET /api/v1/teams/{id}", authenticate(http.HandlerFunc(teamHandler.GetTeam)))
+		mux.Handle("PATCH /api/v1/teams/{id}", authenticate(http.HandlerFunc(teamHandler.UpdateTeam)))
+		mux.Handle("DELETE /api/v1/teams/{id}", authenticate(http.HandlerFunc(teamHandler.DeleteTeam)))
+		mux.Handle("POST /api/v1/teams/{id}/members", authenticate(http.HandlerFunc(teamHandler.AddMember)))
+		mux.Handle("DELETE /api/v1/teams/{id}/members/{technicianId}", authenticate(http.HandlerFunc(teamHandler.RemoveMember)))
 	}
 	if scheduleHandler != nil {
 		mux.Handle("POST /api/v1/schedules", authenticate(http.HandlerFunc(scheduleHandler.CreateSchedule)))
