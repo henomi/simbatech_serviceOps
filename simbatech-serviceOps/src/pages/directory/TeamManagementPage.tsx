@@ -14,23 +14,37 @@ export const TeamManagementPage: React.FC = () => {
   const [name, setName] = useState('');
   const [specialty, setSpecialty] = useState('');
   const [city, setCity] = useState('Addis Ababa');
-  const [leadTechId, setLeadTechId] = useState(technicians[0]?.id ?? '');
+  // const [leadTechId, setLeadTechId] = useState(technicians[0]?.id ?? '');
 
-  const handleCreate = (e: React.FormEvent) => {
-    e.preventDefault();
-    const lead = technicians.find((t) => t.id === leadTechId);
-    createTeam({
-      name,
-      specialty,
-      city,
-      leadTechId,
+const [isSubmitting, setIsSubmitting] = useState(false);
+const [error, setError] = useState<string | null>(null);
+const [leadTechId, setLeadTechId] = useState('');
+
+const handleCreate = async (e: React.FormEvent) => {
+  e.preventDefault();
+  setError(null);
+  setIsSubmitting(true);
+  try {
+    const selectedLeadId = leadTechId;
+    const lead = technicians.find((t) => t.id === selectedLeadId);
+    await createTeam({
+      name: name.trim(),
+      specialty: specialty.trim(),
+      city: city.trim(),
+      leadTechId: selectedLeadId,
       leadTechName: lead?.name ?? 'Unassigned',
-      memberIds: leadTechId ? [leadTechId] : [],
+      memberIds: selectedLeadId ? [selectedLeadId] : [],
     });
     setCreateOpen(false);
     setName('');
     setSpecialty('');
-  };
+    setLeadTechId('');
+  } catch (err) {
+    setError(err instanceof Error ? err.message : 'Unable to create team.');
+  } finally {
+    setIsSubmitting(false);
+  }
+};
 
   return (
     <div className="p-4 lg:p-6 flex flex-col gap-5">
@@ -105,6 +119,11 @@ export const TeamManagementPage: React.FC = () => {
 
       <Modal open={createOpen} onClose={() => setCreateOpen(false)} title="Create Field Service Team">
         <form id="create-team-form" onSubmit={handleCreate} className="flex flex-col gap-4">
+          {error ? (
+            <p className="text-body-sm text-danger bg-danger/10 border border-danger/30 rounded-sm px-3 py-2">
+              {error}
+            </p>
+          ) : null}
           <label className="flex flex-col gap-1.5">
             <span className="text-label-md text-on-surface">Team Name *</span>
             <input
@@ -143,6 +162,7 @@ export const TeamManagementPage: React.FC = () => {
               onChange={(e) => setLeadTechId(e.target.value)}
               className="px-3 py-2 rounded-sm bg-surface border border-outline-strong text-body-md text-on-surface"
             >
+              <option value="">Unassigned</option>
               {technicians.map((t) => (
                 <option key={t.id} value={t.id}>
                   {t.name}
@@ -155,8 +175,8 @@ export const TeamManagementPage: React.FC = () => {
           <Button variant="secondary" onClick={() => setCreateOpen(false)}>
             Cancel
           </Button>
-          <Button type="submit" form="create-team-form" variant="primary">
-            Save Team
+          <Button type="submit" form="create-team-form" variant="primary" disabled={isSubmitting}>
+           {isSubmitting ? 'Saving...' : 'Save Team'}
           </Button>
         </div>
       </Modal>

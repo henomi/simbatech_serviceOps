@@ -139,6 +139,14 @@ import {
   uploadFieldPhoto as uploadFieldPhotoRequest,
 } from '../api/fieldOperations';
 import {createSchedule} from '../api/schedules';
+import {
+  createTeam as createTeamRequest,
+  deleteTeam as deleteTeamRequest,
+  listTeams,
+  mapBackendTeam,
+  addTeamMember as addTeamMemberRequest,
+  removeTeamMember as removeTeamMemberRequest,
+} from '../api/teams';
 
 export interface DispatchConflictCheck {
   hasConflict: boolean;
@@ -234,7 +242,10 @@ interface AppDataContextValue {
   updateAsset: (assetId: string, input: UpdateAssetInput) => Promise<Asset>;
   updateAssetStatus: (assetId: string, status: Asset['status']) => Promise<void>;
   archiveAsset: (assetId: string) => Promise<void>;
-  createTeam: (input: Omit<Team, 'id' | 'orgId' | 'activeWorkOrders' | 'capacityPct'>) => Team;
+  createTeam: (input: Omit<Team, 'id' | 'orgId' | 'activeWorkOrders' | 'capacityPct'>) => Promise<Team>;
+  deleteTeam: (teamId: string) => Promise<void>;
+  addTeamMember: (teamId: string, technicianId: string) => Promise<Team>;
+  removeTeamMember: (teamId: string, technicianId: string) => Promise<Team>;  
   createPmPlan: (input: Omit<PreventiveMaintenancePlan, 'id' | 'orgId' | 'status'>) => PreventiveMaintenancePlan;
   togglePmPlanStatus: (planId: string) => void;
   createSlaPolicy: (input: Omit<SlaPolicy, 'id' | 'orgId' | 'active'>) => SlaPolicy;
@@ -436,7 +447,7 @@ export const AppDataProvider: React.FC<{children: React.ReactNode}> = ({children
     const loadTenants = async () => {
       try {
         if (currentUser?.role === 'super_admin') {
-          const [tenantResponse, userResponse, customerResponse, locationResponse, assetResponse, requestResponse, workOrderResponse, technicianResponse] = await Promise.all([
+          const [tenantResponse, userResponse, customerResponse, locationResponse, assetResponse, requestResponse, workOrderResponse, technicianResponse, teamResponse] = await Promise.all([
             listTenants(accessToken),
             listUsers(accessToken),
             listCustomers(accessToken),
@@ -445,6 +456,7 @@ export const AppDataProvider: React.FC<{children: React.ReactNode}> = ({children
             listServiceRequests(accessToken),
             listWorkOrders(accessToken),
             listTechnicians(accessToken),
+            listTeams(accessToken),
           ]);
           if (active) {
             setOrganizations(tenantResponse.tenants.map(mapBackendTenant));
@@ -455,9 +467,10 @@ export const AppDataProvider: React.FC<{children: React.ReactNode}> = ({children
             setServiceRequests(requestResponse.service_requests.map(mapBackendServiceRequest));
             setWorkOrders(workOrderResponse.work_orders.map(mapBackendWorkOrder));
             setTechnicians(technicianResponse.technicians.map(mapBackendTechnician));
+            setTeams(teamResponse.teams.map(mapBackendTeam));
           }
         } else if (currentCompany?.id) {
-          const [tenant, settings, customerResponse, locationResponse, assetResponse, requestResponse, workOrderResponse, technicianResponse] = await Promise.all([
+          const [tenant, settings, customerResponse, locationResponse, assetResponse, requestResponse, workOrderResponse, technicianResponse, teamResponse] = await Promise.all([
             getTenant(accessToken, currentCompany.id),
             getTenantSettings(accessToken, currentCompany.id),
             listCustomers(accessToken),
@@ -466,6 +479,7 @@ export const AppDataProvider: React.FC<{children: React.ReactNode}> = ({children
             listServiceRequests(accessToken),
             listWorkOrders(accessToken),
             listTechnicians(accessToken),
+            listTeams(accessToken),
           ]);
           if (active) {
             setOrganizations([mapBackendTenant(tenant)]);
@@ -476,6 +490,7 @@ export const AppDataProvider: React.FC<{children: React.ReactNode}> = ({children
             setServiceRequests(requestResponse.service_requests.map(mapBackendServiceRequest));
             setWorkOrders(workOrderResponse.work_orders.map(mapBackendWorkOrder));
             setTechnicians(technicianResponse.technicians.map(mapBackendTechnician));
+            setTeams(teamResponse.teams.map(mapBackendTeam));
           }
           if (currentUser?.role === 'org_owner' || currentUser?.role === 'ops_manager') {
             try {
@@ -1379,19 +1394,62 @@ export const AppDataProvider: React.FC<{children: React.ReactNode}> = ({children
     recordAuditEvent('ARCHIVE_ASSET', 'Asset', assetId, existing.status, 'Archived');
   };
 
-  const createTeam: AppDataContextValue['createTeam'] = (input) => {
-    const id = `TEAM-0${teams.length + 1}`;
-    const team: Team = {
-      id,
-      orgId: 'ORG-2026-001',
-      activeWorkOrders: 0,
-      capacityPct: 35,
-      ...input,
-    };
-    setTeams((prev) => [...prev, team]);
-    recordAuditEvent('CREATE_TEAM', 'Team', id, '—', input.name);
-    return team;
-  };
+  const refreshTechniciansAndTeams = async () => {
+  if (!accessToken) return;
+  const [teamResponse, technicianResponse] = await Promise.all([
+    listTeams(accessToken),
+    listTechnicians(accessToken),
+  ]);
+  setTeams(teamResponse.teams.map(mapBackendTeam));
+  setTechnicians(technicianResponse.technicians.map(mapBackendTechnician));
+};
+
+const createTeam: AppDataContextValue['createTeam'] = async (input) => {
+  if (!accessToken) {
+    throw new Error('Authentication required');
+  }
+  const created = await createTeamRequest(accessToken, {
+    name: input.name,
+    specialty: input.specialty,
+    city: input.city,
+    lead_tech_id: input.leadTechId || undefined,
+    member_ids: input.memberIds,
+  });
+  const mapped = mapBackendTeam(created);
+  setTeams((prev) => [...prev, mapped]);
+  void refreshTechniciansAndTeams();
+  recordAuditEvent('CREATE_TEAM', 'Team', mapped.id, '—', mapped.name);
+  return mapped;
+};
+
+const deleteTeam: AppDataContextValue['deleteTeam'] = async (teamId) => {
+  if (!accessToken) {
+    throw new Error('Authentication required');
+  }
+  await deleteTeamRequest(accessToken, teamId);
+  setTeams((prev) => prev.filter((t) => t.id !== teamId));
+  void refreshTechniciansAndTeams();
+};
+
+const addTeamMember: AppDataContextValue['addTeamMember'] = async (teamId, technicianId) => {
+  if (!accessToken) {
+    throw new Error('Authentication required');
+  }
+  const updated = mapBackendTeam(await addTeamMemberRequest(accessToken, teamId, technicianId));
+  setTeams((prev) => prev.map((t) => (t.id === teamId ? updated : t)));
+  void refreshTechniciansAndTeams();
+  return updated;
+};
+
+const removeTeamMember: AppDataContextValue['removeTeamMember'] = async (teamId, technicianId) => {
+  if (!accessToken) {
+    throw new Error('Authentication required');
+  }
+  const updated = mapBackendTeam(await removeTeamMemberRequest(accessToken, teamId, technicianId));
+  setTeams((prev) => prev.map((t) => (t.id === teamId ? updated : t)));
+  void refreshTechniciansAndTeams();
+  return updated;
+};
 
   const createPmPlan: AppDataContextValue['createPmPlan'] = (input) => {
     const id = `PM-2026-0${pmPlans.length + 5}`;
@@ -1658,6 +1716,9 @@ export const AppDataProvider: React.FC<{children: React.ReactNode}> = ({children
         updateAssetStatus,
         archiveAsset,
         createTeam,
+        deleteTeam,
+        addTeamMember,
+        removeTeamMember,
         createPmPlan,
         togglePmPlanStatus,
         createSlaPolicy,
